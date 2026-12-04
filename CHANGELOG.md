@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`move-package` command.** Moves top-level declarations (types with their methods, functions,
+  vars, consts) to another package and rewrites every reference in the module with type
+  information; exports what the move requires, refuses (changing nothing) when it cannot be made
+  by moving, supports `--dry-run`, `--json`, `--gate`. README: "Splitting a package".
 - **`split-map` command.** Maps one package for a split: the reference graph between its
   declarations, the set reachable from each `--root`, per-declaration categories, per-file
   line breakdown, and the mixed files with their minority declarations (`--json` available).

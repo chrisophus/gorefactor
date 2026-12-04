@@ -243,6 +243,24 @@ Mixed files (largest first), minority declarations:
 
 `--root` repeats; use `Type.Method` for a method. `--json` lists every declaration with its file, kind, lines and category.
 
+### Splitting a package
+
+To split a large package: map it with `split-map`, then move each group of declarations with `move-package`. `split-map` says which declarations only one entry point reaches (the category `RunWorker`, say); those are the ones to move.
+
+```
+$ gorefactor split-map ./internal/studio --root RunControlPlane --root RunWorker --json   # find the groups
+$ gorefactor move-package ./internal/studio ./internal/worker --file worker-names.txt --dry-run
+$ gorefactor move-package ./internal/studio ./internal/worker --file worker-names.txt --gate
+```
+
+`move-package <source dir> <destination dir> <Name>... [--file names.txt] [--package name] [--to-file f.go] [--no-export] [--dry-run] [--json] [--gate]`:
+
+- Moves the named top-level types (with all their methods), functions, vars and consts. Doc comments and the source file's build constraints go along; code from `a.go` lands in `a.go` of the destination (or `--to-file`). The destination directory and its package clause (last path element, or `--package`) are created when missing. No type aliases are left behind. Name a method as `Type.Method` only to move a test-file method together with its type.
+- Rewrites every reference in the module using type information, tests and external `pkg_test` packages included: `src.Name` becomes `dest.Name` (renamed and dot imports too), imports are added and dropped as needed, and references from the source package get the new import.
+- A moved unexported name, field or method that is used from outside the destination after the move is renamed to its exported form everywhere and listed in the output. `--no-export` turns that into an error.
+- Refuses, changing nothing, and says why: the moved code uses an unexported name that stays behind (each one, with its position), the move would create an import cycle (the cycle is printed), a method would be separated from its receiver type, a name already exists in the destination, or the declarations cannot move (a `go:embed`, cgo, a `const` group that depends on `iota`). Move more names, or turn the dependency around, and run it again.
+- `--dry-run` prints the plan: what moves where, what is exported, how many files and references change. After a real run the module is type-checked again and rolled back if it fails; the operation is recorded in `history` (`undo` reverts it).
+
 ### Direct edits (preferred over editing `.go` by hand)
 
 Methods use `Receiver:Method` (no `*` on the receiver). Many commands accept `-` as the last argument to read body content from stdin.
@@ -257,6 +275,7 @@ Methods use `Receiver:Method` (no `*` on the receiver). Many commands accept `-`
 | `delete` | Remove a declaration (`--safe` checks callers first) |
 | `rename` | Unexported symbol, package-wide |
 | `move` | Move declaration to another file |
+| `move-package` | Move declarations to another package and fix every reference in the module (see "Splitting a package") |
 | `extract` | Extract line range to new function |
 | `extract-var` | Bind an expression to a new local variable and rewrite occurrence(s) |
 | `extract-const` | Like `extract-var` but emits a local `const` |

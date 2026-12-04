@@ -137,8 +137,11 @@ func (r *mpRun) finishNewDestFiles(res *mpResult, edits map[*mpFile]*mpFileEdit,
 	sort.Strings(names)
 	for _, name := range names {
 		path := filepath.Join(r.dest.dir, name)
-		if _, done := res.contents[path]; done || r.loaded(path) {
+		if _, done := res.contents[path]; done {
 			continue
+		}
+		if r.loaded(path) {
+			return usageErrorf("--to-file %s is an existing file of another package (an external test package?) in the destination; name a file of package %s", r.w.relPath(path), r.dest.pkg)
 		}
 		app := appended[name]
 		base, err := os.ReadFile(path)

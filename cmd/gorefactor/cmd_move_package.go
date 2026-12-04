@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"fmt"
+	goparser "go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"sort"
@@ -199,6 +201,7 @@ func (r *mpRun) plan(names []string) error {
 	if err := r.dest.scan(r.opts.pkgName); err != nil {
 		return err
 	}
+	r.w.pkgName[r.dest.path] = r.dest.pkg
 	r.w.collectInterfaceMethodNames()
 	if err := r.resolve(names); err != nil {
 		return err
@@ -218,11 +221,25 @@ func (r *mpRun) checkCycle(res *mpResult) error {
 	return nil
 }
 
+// importsSource reports whether the (unloaded) file at path imports the source package.
+func (r *mpRun) importsSource(path string) bool {
+	af, err := goparser.ParseFile(token.NewFileSet(), path, nil, goparser.ImportsOnly)
+	if err != nil {
+		return false
+	}
+	for _, imp := range af.Imports {
+		if _, ip := importSpecOf(imp); ip == r.srcPath {
+			return true
+		}
+	}
+	return false
+}
+
 // warnIgnored tells the caller about files the loader could not analyze.
 func (r *mpRun) warnIgnored() {
 	for _, p := range r.w.ignored {
-		if filepath.Dir(p) == r.srcDir {
-			fmt.Fprintf(os.Stderr, "warning: %s is excluded by build constraints and was not analyzed\n", r.w.relPath(p))
+		if filepath.Dir(p) == r.srcDir || r.importsSource(p) {
+			fmt.Fprintf(os.Stderr, "warning: %s is excluded by build constraints and was not analyzed; check it for references to the moved names\n", r.w.relPath(p))
 		}
 	}
 }

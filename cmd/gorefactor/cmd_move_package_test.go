@@ -343,3 +343,30 @@ func TestMovePackageMovedTestHelperAndExternalTestPackage(t *testing.T) {
 		t.Fatalf("want a test-file refusal, got %v", err)
 	}
 }
+
+func TestMovePackageNewDestWithDifferingPackageName(t *testing.T) {
+	dir := mpFixture(t, map[string]string{
+		"src/a.go": "package src\n\nfunc Moved() int { return 1 }\n",
+		"x/x.go":   "package x\n\nimport \"fixture/src\"\n\nvar _ = src.Moved()\n",
+	})
+	if _, err := mpMove(t, dir, "src", "my-worker", "Moved", "--package", "foo"); err != nil {
+		t.Fatal(err)
+	}
+	mpBuilds(t, dir)
+	mpWant(t, "x/x.go", mpRead(t, dir, "x/x.go"), "\"fixture/my-worker\"", "foo.Moved()")
+}
+
+func TestMovePackageRefusesToFileInExternalTestPackage(t *testing.T) {
+	dir := mpFixture(t, map[string]string{
+		"src/a_test.go":      "package src\n\nfunc Moved() int { return 1 }\n",
+		"dest/d.go":          "package dest\n",
+		"dest/d_ext_test.go": "package dest_test\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
+	})
+	before := mpSnapshot(t, dir)
+	_, err := mpMove(t, dir, "src", "dest", "Moved", "--to-file", "d_ext_test.go")
+	if err == nil {
+		t.Fatal("expected a refusal")
+	}
+	mpWant(t, "error", err.Error(), "d_ext_test.go", "another package")
+	mpUnchanged(t, dir, before)
+}

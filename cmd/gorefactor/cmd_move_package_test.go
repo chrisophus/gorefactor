@@ -370,3 +370,44 @@ func TestMovePackageRefusesToFileInExternalTestPackage(t *testing.T) {
 	mpWant(t, "error", err.Error(), "d_ext_test.go", "another package")
 	mpUnchanged(t, dir, before)
 }
+
+func TestMovePackageMovedCodeDeclaresOwnUnexportedMembers(t *testing.T) {
+	dir := mpFixture(t, map[string]string{
+		"src/s.go": `package src
+
+type Box struct {
+	inner struct{ name string }
+}
+
+func (b *Box) Name() string { return b.inner.name }
+
+type Namer interface{ label() string }
+
+func Local() string {
+	v := struct{ name string }{name: "x"}
+	var n interface{ hidden() }
+	_ = n
+	return v.name
+}
+
+const X = 1 // note
+
+type T int // tnote
+`,
+		"use/use.go": `package use
+
+import "fixture/src"
+
+var _ = src.X
+`,
+	})
+	if out, err := mpMove(t, dir, "src", "dest", "Box", "Namer", "Local", "X", "T"); err != nil {
+		t.Fatalf("move refused: %v\n%s", err, out)
+	}
+	dest := mpRead(t, dir, "dest/s.go")
+	mpWant(t, "dest/s.go", dest, "const X = 1 // note", "type T int // tnote")
+	if _, err := os.Stat(filepath.Join(dir, "src/s.go")); err == nil {
+		mpDont(t, "src/s.go", mpRead(t, dir, "src/s.go"), "// note", "// tnote")
+	}
+	mpBuilds(t, dir)
+}

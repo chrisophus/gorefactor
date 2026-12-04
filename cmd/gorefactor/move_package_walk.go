@@ -140,8 +140,23 @@ func (r *mpRun) analyzeStayingRef(ref mpRef) {
 	if !isTopLevel(obj) && !isMember(obj) {
 		return
 	}
+	if r.declaredInMoved(obj) {
+		return // a field or method declared inside the moved code itself
+	}
 	r.problem("moved code uses unexported %s, declared at %s, which stays in %s (used at %s); move it too or make the dependency exported first",
 		obj.Name(), r.w.position(obj.Pos()), r.srcPath, r.w.position(ref.id.Pos()))
+}
+
+// declaredInMoved reports whether obj is declared inside code that is moving
+// (an anonymous struct field, a local struct's field, an inline interface method).
+func (r *mpRun) declaredInMoved(obj types.Object) bool {
+	p := r.w.fset.Position(obj.Pos())
+	for _, f := range r.w.files {
+		if f.path == p.Filename {
+			return r.unitAt(f, p.Offset) != nil
+		}
+	}
+	return false
 }
 
 // checkExports refuses exports whose new name is already taken.

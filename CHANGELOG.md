@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`split-map` command.** Maps one package for a split: the reference graph between its
+  declarations, the set reachable from each `--root`, per-declaration categories, per-file
+  line breakdown, and the mixed files with their minority declarations (`--json` available).
+
 ## [0.18.1] - 2026-10-14
 
 ### Fixed

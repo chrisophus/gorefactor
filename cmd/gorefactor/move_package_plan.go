@@ -244,15 +244,7 @@ func (r *mpRun) addGenDeclUnits(f *mpFile, gd *ast.GenDecl, sel map[ast.Spec]boo
 	}
 	kind := strings.ToLower(gd.Tok.String())
 	if len(sel) == len(gd.Specs) {
-		var trailing *ast.CommentGroup
-		if !gd.Lparen.IsValid() && len(gd.Specs) == 1 {
-			switch sp := gd.Specs[0].(type) {
-			case *ast.TypeSpec:
-				trailing = sp.Comment
-			case *ast.ValueSpec:
-				trailing = sp.Comment
-			}
-		}
+		trailing := singleSpecTrailing(gd)
 		s, e := f.declRange(r.w.fset, gd.Doc, gd.Pos(), gd.End(), trailing)
 		r.units = append(r.units, &mpUnit{name: genName(gd), kind: kind, file: f, start: s, end: e})
 	} else {
@@ -267,6 +259,21 @@ func (r *mpRun) addGenDeclUnits(f *mpFile, gd *ast.GenDecl, sel map[ast.Spec]boo
 			r.addSpecObjects(f, s)
 		}
 	}
+}
+
+// singleSpecTrailing returns the trailing comment of an unparenthesized
+// single-spec declaration, which belongs to the spec rather than the GenDecl.
+func singleSpecTrailing(gd *ast.GenDecl) *ast.CommentGroup {
+	if gd.Lparen.IsValid() || len(gd.Specs) != 1 {
+		return nil
+	}
+	switch sp := gd.Specs[0].(type) {
+	case *ast.TypeSpec:
+		return sp.Comment
+	case *ast.ValueSpec:
+		return sp.Comment
+	}
+	return nil
 }
 
 func (r *mpRun) addSpecUnit(f *mpFile, gd *ast.GenDecl, s ast.Spec, kind string) {

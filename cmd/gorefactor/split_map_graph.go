@@ -66,7 +66,7 @@ func loadSplitMapGraph(dir string) (*smGraph, error) {
 	}
 	pkg := pkgs[0]
 	if len(pkg.Errors) > 0 {
-		return nil, fmt.Errorf("package %s does not type-check: %s", dir, pkg.Errors[0])
+		return nil, fmt.Errorf("package %s does not type-check: %w", dir, pkg.Errors[0])
 	}
 	return buildSplitMapGraph(pkg), nil
 }
@@ -221,8 +221,8 @@ func (g *smGraph) collectInterfaceNames() {
 			continue
 		}
 		if iface, ok := d.objs[0].Type().Underlying().(*types.Interface); ok {
-			for i := 0; i < iface.NumMethods(); i++ {
-				g.ifaceMethodNames[iface.Method(i).Name()] = true
+			for m := range iface.Methods() {
+				g.ifaceMethodNames[m.Name()] = true
 			}
 		}
 	}

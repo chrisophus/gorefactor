@@ -216,8 +216,32 @@ shapes (pinned by `TestEnvelopeContractIsUniversal`).
 | `api-diff` | Diff the exported API surface vs a git ref (default HEAD) |
 | `review` | Structural quality review of changed functions vs a git ref |
 | `test-affected` | Map changed files to transitively affected packages and their tests (`--run`) |
+| `split-map` | Map one package for a split: what each `--root` func reaches, per declaration and per file (see below) |
 | `architect` | Generate a starter `go-arch-lint.yml` from the import graph |
 | `history` | List the journal of mutation operations |
+
+### Mapping a package for a split (`split-map`)
+
+`find-package-deps` and `architect` see only the import graph. To split one big package, `split-map` builds the reference graph between its top-level declarations (from type information), takes the set reachable from each `--root`, and labels every declaration with the roots that reach it (`RunA`, `RunA+RunB`, or `none`). A reached type also reaches its methods named like an interface method (declared in the package, or common ones such as `ServeHTTP`, `Error`, `String`, `Read`, `Write`, `Close`, `MarshalJSON`), so calls through an interface are kept. Test files are not included.
+
+```
+$ gorefactor split-map ./internal/studio --root RunControlPlane --root RunWorker
+package studio: 15 declarations, roots: RunControlPlane, RunWorker
+
+Categories:
+  RunControlPlane: 9 declarations, 19 lines
+  RunControlPlane+RunWorker: 1 declarations, 1 lines
+  RunWorker: 3 declarations, 9 lines
+  none: 2 declarations, 2 lines
+...
+Files at least 90% one category:
+  control.go: RunControlPlane (100%)
+Mixed files (largest first), minority declarations:
+  shared.go: 10 lines, mostly RunControlPlane (70%)
+    func helper (1 lines) — RunControlPlane+RunWorker
+```
+
+`--root` repeats; use `Type.Method` for a method. `--json` lists every declaration with its file, kind, lines and category.
 
 ### Direct edits (preferred over editing `.go` by hand)
 

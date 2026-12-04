@@ -41,20 +41,27 @@ type splitMapResult struct {
 
 // splitRoots extracts every --root value (the flag repeats, which the shared
 // flag parser does not support) and the remaining positional arguments.
-func splitRoots(args []string) (roots, rest []string) {
+func splitRoots(args []string) (roots, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--root" && i+1 < len(args):
+		case a == "--root":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+				return nil, nil, usageErrorf("--root needs a declaration name")
+			}
 			roots = append(roots, args[i+1])
 			i++
 		case strings.HasPrefix(a, "--root="):
-			roots = append(roots, strings.TrimPrefix(a, "--root="))
+			v := strings.TrimPrefix(a, "--root=")
+			if v == "" {
+				return nil, nil, usageErrorf("--root needs a declaration name")
+			}
+			roots = append(roots, v)
 		default:
 			rest = append(rest, a)
 		}
 	}
-	return dedupeRoots(roots), rest
+	return dedupeRoots(roots), rest, nil
 }
 
 // dedupeRoots drops repeated roots, treating T:M and T.M as the same root.
@@ -72,7 +79,10 @@ func dedupeRoots(roots []string) []string {
 }
 
 func splitMapCommand(args []string) error {
-	roots, rest := splitRoots(args)
+	roots, rest, err := splitRoots(args)
+	if err != nil {
+		return err
+	}
 	pos, flags := parseFlags(rest, map[string]bool{"--json": false})
 	if len(pos) != 1 || len(roots) == 0 {
 		return usageErrorf("usage: split-map <package dir> --root <func> [--root <func> ...] [--json]")

@@ -165,12 +165,27 @@ func TestSplitMapRequiresRoot(t *testing.T) {
 }
 
 func TestSplitRootsDedupes(t *testing.T) {
-	roots, rest := splitRoots([]string{"dir", "--root", "A", "--root=A", "--root", "T:M", "--root", "T.M"})
+	roots, rest, err := splitRoots([]string{"dir", "--root", "A", "--root=A", "--root", "T:M", "--root", "T.M"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(roots) != 2 || roots[0] != "A" || roots[1] != "T:M" {
 		t.Fatalf("roots = %v", roots)
 	}
 	if len(rest) != 1 || rest[0] != "dir" {
 		t.Fatalf("rest = %v", rest)
+	}
+}
+
+func TestSplitRootsRejectsMissingValue(t *testing.T) {
+	for _, args := range [][]string{
+		{"dir", "--root", "--json"},
+		{"dir", "--root"},
+		{"dir", "--root="},
+	} {
+		if _, _, err := splitRoots(args); err == nil {
+			t.Errorf("splitRoots(%v): expected usage error", args)
+		}
 	}
 }
 

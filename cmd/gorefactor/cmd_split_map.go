@@ -54,7 +54,21 @@ func splitRoots(args []string) (roots, rest []string) {
 			rest = append(rest, a)
 		}
 	}
-	return roots, rest
+	return dedupeRoots(roots), rest
+}
+
+// dedupeRoots drops repeated roots, treating T:M and T.M as the same root.
+func dedupeRoots(roots []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range roots {
+		key := strings.Replace(r, ":", ".", 1)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func splitMapCommand(args []string) error {

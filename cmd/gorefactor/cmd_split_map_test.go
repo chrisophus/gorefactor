@@ -191,3 +191,13 @@ func splitMapFixtureResult(t *testing.T) *splitMapResult {
 	}
 	return res
 }
+
+func TestSplitRootsDedupes(t *testing.T) {
+	roots, rest := splitRoots([]string{"dir", "--root", "A", "--root=A", "--root", "T:M", "--root", "T.M"})
+	if len(roots) != 2 || roots[0] != "A" || roots[1] != "T:M" {
+		t.Fatalf("roots = %v", roots)
+	}
+	if len(rest) != 1 || rest[0] != "dir" {
+		t.Fatalf("rest = %v", rest)
+	}
+}

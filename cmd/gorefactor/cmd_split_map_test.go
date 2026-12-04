@@ -164,6 +164,16 @@ func TestSplitMapRequiresRoot(t *testing.T) {
 	}
 }
 
+func TestSplitRootsDedupes(t *testing.T) {
+	roots, rest := splitRoots([]string{"dir", "--root", "A", "--root=A", "--root", "T:M", "--root", "T.M"})
+	if len(roots) != 2 || roots[0] != "A" || roots[1] != "T:M" {
+		t.Fatalf("roots = %v", roots)
+	}
+	if len(rest) != 1 || rest[0] != "dir" {
+		t.Fatalf("rest = %v", rest)
+	}
+}
+
 func writeSplitMapFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -190,14 +200,4 @@ func splitMapFixtureResult(t *testing.T) *splitMapResult {
 		t.Fatal(err)
 	}
 	return res
-}
-
-func TestSplitRootsDedupes(t *testing.T) {
-	roots, rest := splitRoots([]string{"dir", "--root", "A", "--root=A", "--root", "T:M", "--root", "T.M"})
-	if len(roots) != 2 || roots[0] != "A" || roots[1] != "T:M" {
-		t.Fatalf("roots = %v", roots)
-	}
-	if len(rest) != 1 || rest[0] != "dir" {
-		t.Fatalf("rest = %v", rest)
-	}
 }

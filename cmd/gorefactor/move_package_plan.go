@@ -17,6 +17,10 @@ type mpOptions struct {
 	pkgName  string // --package
 	toFile   string // --to-file
 	noExport bool   // --no-export
+	withDeps bool   // --with-deps
+	// keep maps "Type.Method" to the name of the function it becomes in the
+	// source package (--keep-method).
+	keep map[string]string
 }
 
 // mpUnit is one piece of source that moves: a whole declaration, one spec of a
@@ -56,6 +60,15 @@ type mpRun struct {
 	problems  []string
 	exports   map[string]string // position key -> exported name
 	exportOut []mpExport
+
+	mpStaying
+}
+
+// mpStaying is what a run knows about the code that does not move.
+type mpStaying struct {
+	deps  map[string]*mpDep  // names that stay behind and that the moved code uses
+	kept  map[string]*mpKept // position key of a kept method -> its function
+	added []string           // names --with-deps added to the request
 }
 
 // mpExport records one rename to the exported form.
@@ -235,11 +248,19 @@ func (r *mpRun) addGenDeclUnits(f *mpFile, gd *ast.GenDecl, sel map[ast.Spec]boo
 		}
 		for _, id := range mpSpecNames(s) {
 			if !requested[id.Name] && id.Name != "_" {
+				r.noteGroupName(id)
 				r.problem("%s is declared together with other names in one declaration (%s); name all of them", id.Name, r.w.position(id.Pos()))
 			}
 		}
 	}
 	if gd.Tok == token.CONST && len(sel) < len(gd.Specs) && constGroupIsImplicit(gd) {
+		for _, s := range gd.Specs {
+			for _, id := range mpSpecNames(s) {
+				if !requested[id.Name] && id.Name != "_" {
+					r.noteGroupName(id)
+				}
+			}
+		}
 		r.problem("%s: constants in this group depend on each other (iota or repeated values); name every constant of the group", r.w.position(gd.Pos()))
 	}
 	kind := strings.ToLower(gd.Tok.String())
@@ -396,6 +417,10 @@ func (r *mpRun) considerMethod(f *mpFile, fd *ast.FuncDecl, movedTypes map[strin
 	recv := recvName(fd)
 	name := recv + "." + fd.Name.Name
 	typeFile, typeMoves := movedTypes[recv]
+	if _, keep := r.opts.keep[name]; keep && typeMoves {
+		r.keepMethod(f, fd, name)
+		return
+	}
 	switch {
 	case !typeMoves && explicit[name]:
 		r.problem("method %s would be separated from its receiver type %s, which is not being moved (%s)", name, recv, r.w.position(fd.Pos()))

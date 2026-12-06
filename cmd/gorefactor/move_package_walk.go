@@ -134,7 +134,7 @@ func (r *mpRun) analyzeMovedRef(ref mpRef, key string, mv *mpMovedObj) {
 
 func (r *mpRun) analyzeStayingRef(ref mpRef) {
 	obj := ref.obj
-	if obj.Pkg() == nil || obj.Pkg().Path() != r.srcPath || isExportedName(obj.Name()) {
+	if obj.Pkg() == nil || obj.Pkg().Path() != r.srcPath {
 		return
 	}
 	if !isTopLevel(obj) && !isMember(obj) {
@@ -142,6 +142,15 @@ func (r *mpRun) analyzeStayingRef(ref mpRef) {
 	}
 	if r.declaredInMoved(obj) {
 		return // a field or method declared inside the moved code itself
+	}
+	if _, kept := r.kept[posKey(r.w.fset, obj.Pos())]; kept {
+		r.problem("moved code calls %s, which --keep-method leaves in %s (used at %s); keep the caller behind too, or move the method",
+			obj.Name(), r.srcPath, r.w.position(ref.id.Pos()))
+		return
+	}
+	r.noteDep(ref)
+	if isExportedName(obj.Name()) {
+		return
 	}
 	r.problem("moved code uses unexported %s, declared at %s, which stays in %s (used at %s); move it too or make the dependency exported first",
 		obj.Name(), r.w.position(obj.Pos()), r.srcPath, r.w.position(ref.id.Pos()))

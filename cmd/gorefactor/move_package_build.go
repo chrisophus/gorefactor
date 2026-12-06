@@ -21,6 +21,7 @@ type mpResult struct {
 	deleted  []string
 	created  []string
 	refs     int
+	keyed    int
 }
 
 // build computes the new content of every file the move touches.
@@ -31,6 +32,7 @@ func (r *mpRun) build() (*mpResult, error) {
 	for _, f := range r.w.files {
 		edits[f] = r.fileEdits(f)
 		res.refs += edits[f].refs
+		res.keyed += edits[f].keyed
 	}
 	if len(r.problems) > 0 {
 		return nil, nil

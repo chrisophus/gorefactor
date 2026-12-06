@@ -253,13 +253,17 @@ $ gorefactor move-package ./internal/studio ./internal/worker --file worker-name
 $ gorefactor move-package ./internal/studio ./internal/worker --file worker-names.txt --gate
 ```
 
-`move-package <source dir> <destination dir> <Name>... [--file names.txt] [--package name] [--to-file f.go] [--no-export] [--dry-run] [--json] [--gate]`:
+`move-package <source dir> <destination dir> <Name>... [--file names.txt] [--package name] [--to-file f.go] [--no-export] [--with-deps] [--keep-method Type.Method[=func],...] [--dry-run] [--json] [--gate]`:
 
 - Moves the named top-level types (with all their methods), functions, vars and consts. Doc comments and the source file's build constraints go along; code from `a.go` lands in `a.go` of the destination (or `--to-file`). The destination directory and its package clause (last path element, or `--package`) are created when missing. No type aliases are left behind. Name a method as `Type.Method` only to move a test-file method together with its type.
 - Rewrites every reference in the module using type information, tests and external `pkg_test` packages included: `src.Name` becomes `dest.Name` (renamed and dot imports too), imports are added and dropped as needed, and references from the source package get the new import.
 - A moved unexported name, field or method that is used from outside the destination after the move is renamed to its exported form everywhere and listed in the output. `--no-export` turns that into an error.
 - Refuses, changing nothing, and says why: the moved code uses an unexported name that stays behind (each one, with its position), the move would create an import cycle (the cycle is printed), a method would be separated from its receiver type, a name already exists in the destination, or the declarations cannot move (a `go:embed`, cgo, a `const` group that depends on `iota`). Move more names, or turn the dependency around, and run it again.
-- `--dry-run` prints the plan: what moves where, what is exported, how many files and references change. After a real run the module is type-checked again and rolled back if it fails; the operation is recorded in `history` (`undo` reverts it).
+- `--with-deps` adds what the moved code needs and would leave behind, and plans again until nothing is missing: unexported names, the type that declares an unexported field or method the moved code uses, the other names of a shared declaration, and the exported names that would make the destination import the source. The report lists them under "Added by --with-deps". Run it with `--dry-run` first: on a tangled package the list shows how far the move reaches.
+- `--keep-method Type.Method` (comma-separated, `Type.Method=funcName` to choose the name, or `@file` with one per line) leaves a method of a moved type in the source package as a function that takes the type: `func (t *Ticket) save(s *Store) error` becomes `func ticketSave(t *ticket.Ticket, s *Store) error`, and each call `t.save(s)` becomes `ticketSave(t, s)` (with `&` or `*` where the call relied on it). Use it for a method that is the source package's work and not the type's own: it keeps the destination's exported surface small, and what only that method used does not have to move. Fields it reads are exported as for any other use from outside. Refused when the method is used as a value, reached through an embedded field, used outside the source package, or called from code that moves.
+- A struct literal of a moved type that stays in the source package and has no field names (`Rec{7, "n"}`) gets them (`rec.Rec{ID: 7, Note: "n"}`): across packages `go vet` reports the unkeyed form.
+- An import cycle is refused with its causes: each name that stays behind and that the moved code uses, where it is declared and first used, and how often.
+- `--dry-run` prints the plan: what moves where, what is exported, added and kept, how many files and references change. After a real run the module is type-checked again and rolled back if it fails; the operation is recorded in `history` (`undo` reverts it).
 
 ### Direct edits (preferred over editing `.go` by hand)
 
@@ -273,7 +277,7 @@ Methods use `Receiver:Method` (no `*` on the receiver). Many commands accept `-`
 | `replace-text` | Literal text replace inside a function |
 | `replace-body` | Replace a function/method body wholesale |
 | `delete` | Remove a declaration (`--safe` checks callers first) |
-| `rename` | Unexported symbol, package-wide |
+| `rename` | Unexported symbol, package-wide; a method as `Type:method` |
 | `move` | Move declaration to another file |
 | `move-package` | Move declarations to another package and fix every reference in the module (see "Splitting a package") |
 | `extract` | Extract line range to new function |

@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vars, consts) to another package and rewrites every reference in the module with type
   information; exports what the move requires, refuses (changing nothing) when it cannot be made
   by moving, supports `--dry-run`, `--json`, `--gate`. README: "Splitting a package".
+- **`move-package --with-deps` and `--keep-method`.** `--with-deps` adds what the moved code
+  needs and would leave behind, until nothing is missing, and lists it. `--keep-method
+  Type.Method` leaves a method of a moved type in the source package as a function taking the
+  type and rewrites its calls. Struct literals of moved types that stay behind get field names
+  (`go vet` reports the unkeyed form across packages). An import-cycle refusal now names each
+  staying name the moved code uses. Found by running the command on a real 182-file package.
+- **`rename` takes a method** as `Type:method`. It was refused as an exported symbol whenever
+  the receiver type was exported.
 - **`split-map` command.** Maps one package for a split: the reference graph between its
   declarations, the set reachable from each `--root`, per-declaration categories, per-file
   line breakdown, and the mixed files with their minority declarations (`--json` available).

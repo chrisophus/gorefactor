@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -53,7 +54,10 @@ func renameDeclarationTyped(file, oldName, newName string, result *OperationResu
 				candidates = append(candidates, n)
 			}
 		}
-		obj := scope.Lookup(oldName)
+		obj, merr := renameTarget(p, oldName, newName)
+		if merr != nil {
+			return merr
+		}
 		if obj == nil {
 			continue
 		}
@@ -74,7 +78,68 @@ func renameDeclarationTyped(file, oldName, newName string, result *OperationResu
 	if len(edits) == 0 {
 		return fmt.Errorf("symbol %q resolved but produced no identifiers to rename", oldName)
 	}
+	if _, method, isMethod := splitRenameMethod(oldName); isMethod {
+		oldName = method
+	}
 	return applyRenameEdits(edits, oldName, newName, result)
+}
+
+// splitRenameMethod splits "Type:method" or "Type.method".
+func splitRenameMethod(name string) (recv, method string, ok bool) {
+	i := strings.IndexAny(name, ":.")
+	if i <= 0 || i == len(name)-1 {
+		return "", "", false
+	}
+	return name[:i], name[i+1:], true
+}
+
+// renameTarget resolves oldName in p: a package-level name, or a method named
+// as Type:method. It returns nil when p does not declare it, and an error
+// when the method cannot be renamed safely.
+func renameTarget(p *packages.Package, oldName, newName string) (types.Object, error) {
+	scope := p.Types.Scope()
+	recv, method, isMethod := splitRenameMethod(oldName)
+	if !isMethod {
+		return scope.Lookup(oldName), nil
+	}
+	tn, ok := scope.Lookup(recv).(*types.TypeName)
+	if !ok {
+		return nil, nil
+	}
+	named, ok := tn.Type().(*types.Named)
+	if !ok {
+		return nil, nil
+	}
+	var fn *types.Func
+	for m := range named.Methods() {
+		if m.Name() == method {
+			fn = m
+		}
+	}
+	if fn == nil {
+		return nil, nil
+	}
+	if other, _, _ := types.LookupFieldOrMethod(named, true, p.Types, newName); other != nil {
+		return nil, fmt.Errorf("%s already has a field or method named %s", recv, newName)
+	}
+	// Renaming a method an interface asks for would stop the type satisfying
+	// it, somewhere this call may not see.
+	for _, name := range scope.Names() {
+		itn, ok := scope.Lookup(name).(*types.TypeName)
+		if !ok {
+			continue
+		}
+		iface, ok := itn.Type().Underlying().(*types.Interface)
+		if !ok {
+			continue
+		}
+		for im := range iface.Methods() {
+			if im.Name() == method && (types.Implements(named, iface) || types.Implements(types.NewPointer(named), iface)) {
+				return nil, fmt.Errorf("method %s.%s satisfies interface %s; rename the interface method first", recv, method, name)
+			}
+		}
+	}
+	return fn, nil
 }
 
 // loadPackagesForRename loads the package containing absFile (plus its _test.go
@@ -143,6 +208,9 @@ func collectIdentEdits(p *packages.Package, obj types.Object, edits map[string]m
 		}
 	}
 	for id, o := range p.TypesInfo.Uses {
+		if fn, ok := o.(*types.Func); ok {
+			o = fn.Origin()
+		}
 		if o == obj {
 			record(id)
 		}

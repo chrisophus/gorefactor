@@ -27,6 +27,7 @@ type mpFileEdit struct {
 	dotMoved map[string]bool // ... used by code that moves
 	destQual string
 	refs     int
+	keyed    int // struct literals given field names
 }
 
 // mpGroup is the code that lands in one destination file.
@@ -147,6 +148,10 @@ func (r *mpRun) newNameFor(obj types.Object, key string) string {
 
 func (r *mpRun) fileEdits(f *mpFile) *mpFileEdit {
 	fe := &mpFileEdit{dotRest: map[string]bool{}, dotMoved: map[string]bool{}}
+	// Insertions first: applyEdits keeps the order of edits that start at the
+	// same offset, and these go in front of a rewritten identifier.
+	r.keptEdits(f, fe)
+	r.keyLiterals(f, fe)
 	r.walk(f, func(ref mpRef) { r.editRef(f, fe, ref) })
 	return fe
 }

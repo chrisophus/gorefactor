@@ -96,7 +96,13 @@ func (o *Orchestrator) executeRenameDeclaration(operation *RefactoringOperation,
 	// call does not load, so keep them on a type-aware external tool (gopls).
 	// The rename itself is object-identity based (see renameDeclarationTyped),
 	// not name-match.
-	if len(oldName) > 0 && oldName[0] >= 'A' && oldName[0] <= 'Z' {
+	// A method is named Type:method (or Type.method); what must be unexported
+	// is the method, whatever its receiver type is.
+	checked := oldName
+	if _, method, isMethod := splitRenameMethod(oldName); isMethod {
+		checked = method
+	}
+	if len(checked) > 0 && checked[0] >= 'A' && checked[0] <= 'Z' {
 		return fmt.Errorf("rename_declaration only supports unexported identifiers; use gopls rename for exported symbols")
 	}
 	return renameDeclarationTyped(operation.File, oldName, newName, result)

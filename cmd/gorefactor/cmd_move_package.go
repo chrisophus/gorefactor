@@ -3,19 +3,23 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"go/ast"
 	goparser "go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 var movePackageFlags = mutFlagSpec(map[string]bool{
-	"--file":      true,
-	"--package":   true,
-	"--to-file":   true,
-	"--no-export": false,
+	"--file":        true,
+	"--package":     true,
+	"--to-file":     true,
+	"--no-export":   false,
+	"--with-deps":   false,
+	"--keep-method": true,
 })
 
 func init() {
@@ -23,7 +27,7 @@ func init() {
 		Name:        "move-package",
 		Mutates:     true,
 		Description: "Move top-level declarations to another package and fix every reference in the module",
-		Usage:       "move-package <source package dir> <destination package dir> <Name>... [--file names.txt] [--package name] [--to-file f.go] [--no-export] [--dry-run] [--json] [--gate]",
+		Usage:       "move-package <source package dir> <destination package dir> <Name>... [--file names.txt] [--package name] [--to-file f.go] [--no-export] [--with-deps] [--keep-method Type.Method[=func],...] [--dry-run] [--json] [--gate]",
 		MinArgs:     2,
 		MaxArgs:     -1,
 		Flags:       movePackageFlags,
@@ -42,6 +46,19 @@ type movePackageReport struct {
 	FilesCreated []string       `json:"filesCreated"`
 	FilesRemoved []string       `json:"filesRemoved"`
 	References   int            `json:"references"`
+	// Added are the names --with-deps added to the request.
+	Added []string `json:"added"`
+	// Kept are the methods --keep-method left in the source package as functions.
+	Kept []mpKeptOut `json:"kept"`
+	// LiteralsKeyed counts struct literals that were given field names.
+	LiteralsKeyed int `json:"literalsKeyed"`
+}
+
+// mpKeptOut is one method left behind as a function.
+type mpKeptOut struct {
+	Method   string `json:"method"`
+	Function string `json:"function"`
+	File     string `json:"file"`
 }
 
 type movePackageM struct {
@@ -69,7 +86,12 @@ func movePackageCommand(args []string) error {
 	if len(names) == 0 {
 		return m.fail(usageErrorf("move-package needs at least one declaration name (arguments or --file)"))
 	}
-	opts := mpOptions{pkgName: flags["--package"], toFile: flags["--to-file"], noExport: flags["--no-export"] != ""}
+	keep, err := parseKeepMethods(flags["--keep-method"])
+	if err != nil {
+		return m.fail(err)
+	}
+	opts := mpOptions{pkgName: flags["--package"], toFile: flags["--to-file"], noExport: flags["--no-export"] != "",
+		withDeps: flags["--with-deps"] != "", keep: keep}
 	r, res, err := planMovePackage(pos[0], pos[1], dedupeNames(names), opts)
 	if err != nil {
 		return m.fail(err)
@@ -154,13 +176,26 @@ func planMovePackage(srcDir, destDir string, names []string, opts mpOptions) (*m
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := newMoveRun(w, srcAbs, destAbs, opts)
-	if err != nil {
-		return nil, nil, err
+	// --with-deps: plan, add what the moved code needs that would stay, and
+	// plan again until nothing is missing.
+	var r *mpRun
+	var added []string
+	for {
+		if r, err = newMoveRun(w, srcAbs, destAbs, opts); err != nil {
+			return nil, nil, err
+		}
+		if err := r.plan(names); err != nil {
+			return nil, nil, err
+		}
+		more := r.missingDeps(names)
+		if !opts.withDeps || len(more) == 0 {
+			break
+		}
+		names = append(names, more...)
+		added = append(added, more...)
 	}
-	if err := r.plan(names); err != nil {
-		return nil, nil, err
-	}
+	sort.Strings(added)
+	r.added = added
 	res, err := r.build()
 	if err == nil && len(r.problems) == 0 {
 		err = r.checkCycle(res)
@@ -172,6 +207,7 @@ func planMovePackage(srcDir, destDir string, names []string, opts mpOptions) (*m
 		return nil, nil, usageErrorf("move-package refused, nothing changed:\n  - %s", strings.Join(r.problems, "\n  - "))
 	}
 	r.warnIgnored()
+	r.warnRemovedFilesNamed(res)
 	return r, res, nil
 }
 
@@ -206,6 +242,7 @@ func (r *mpRun) plan(names []string) error {
 	if err := r.resolve(names); err != nil {
 		return err
 	}
+	r.checkKeptNames()
 	r.analyze()
 	return nil
 }
@@ -217,6 +254,7 @@ func (r *mpRun) checkCycle(res *mpResult) error {
 	}
 	if cycle != nil {
 		r.problem("the move would create an import cycle: %s", strings.Join(cycle, " -> "))
+		r.cycleCauses()
 	}
 	return nil
 }
@@ -244,9 +282,45 @@ func (r *mpRun) warnIgnored() {
 	}
 }
 
+// warnRemovedFilesNamed tells the caller about a file the move empties and
+// removes while a string somewhere still names it: a test that reads source
+// files by name fails after the move, and nothing else would say why.
+func (r *mpRun) warnRemovedFilesNamed(res *mpResult) {
+	removed := map[string]bool{}
+	for _, d := range res.deleted {
+		removed[filepath.Base(d)] = true
+	}
+	if len(removed) == 0 {
+		return
+	}
+	for _, f := range r.w.files {
+		ast.Inspect(f.syn, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			val, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			if removed[filepath.Base(val)] {
+				fmt.Fprintf(os.Stderr, "warning: %s names %s, which the move removes (everything in it moves)\n", r.w.position(lit.Pos()), val)
+			}
+			return true
+		})
+	}
+}
+
 func (r *mpRun) report(res *mpResult) *movePackageReport {
 	rep := &movePackageReport{Source: r.srcPath, Destination: r.dest.path, Package: r.dest.pkg,
-		Exports: r.exportOut, References: res.refs}
+		Exports: r.exportOut, References: res.refs, Added: r.added, Kept: []mpKeptOut{}, LiteralsKeyed: res.keyed}
+	if rep.Added == nil {
+		rep.Added = []string{}
+	}
+	for _, k := range r.kept {
+		rep.Kept = append(rep.Kept, mpKeptOut{Method: k.name, Function: k.funcName, File: r.w.relPath(k.file.path)})
+	}
+	sort.Slice(rep.Kept, func(i, j int) bool { return rep.Kept[i].Method < rep.Kept[j].Method })
 	for _, u := range r.units {
 		rep.Moves = append(rep.Moves, movePackageM{Name: u.name, Kind: u.kind,
 			From: r.w.relPath(u.file.path), To: r.w.relPath(filepath.Join(r.dest.dir, u.destFile))})
@@ -282,6 +356,18 @@ func (rep *movePackageReport) text() string {
 		for _, e := range rep.Exports {
 			fmt.Fprintf(&b, "  %s %s -> %s\n", e.Kind, e.From, e.To)
 		}
+	}
+	if len(rep.Added) > 0 {
+		fmt.Fprintf(&b, "Added by --with-deps (%d): %s\n", len(rep.Added), strings.Join(rep.Added, ", "))
+	}
+	if len(rep.Kept) > 0 {
+		fmt.Fprintf(&b, "Kept in the source package as functions (%d):\n", len(rep.Kept))
+		for _, k := range rep.Kept {
+			fmt.Fprintf(&b, "  method %s -> func %s (%s)\n", k.Method, k.Function, k.File)
+		}
+	}
+	if rep.LiteralsKeyed > 0 {
+		fmt.Fprintf(&b, "Struct literals given field names: %d\n", rep.LiteralsKeyed)
 	}
 	fmt.Fprintf(&b, "Files: %d changed, %d created, %d removed; %d references rewritten\n",
 		len(rep.FilesChanged), len(rep.FilesCreated), len(rep.FilesRemoved), rep.References)

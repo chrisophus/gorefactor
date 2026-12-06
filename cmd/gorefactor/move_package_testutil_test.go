@@ -114,3 +114,13 @@ func mpRel(dir, p string) string {
 	rel, _ := filepath.Rel(dir, p)
 	return rel
 }
+
+// mpTests asserts the fixture's own tests pass.
+func mpTests(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("go", "test", "./...")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test failed after the move: %v\n%s", err, out)
+	}
+}

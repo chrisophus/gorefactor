@@ -614,7 +614,14 @@ make test               # tests with race + coverage
 
 **Contributor workflow:**
 - Use `gorefactor` for `.go` file mutations (not Write/Edit). Ensures AST-aware changes and type safety.
-- Pre-commit hook (optional): `ln -s ../../.githooks/pre-commit .git/hooks/pre-commit`
+- Git hooks: turn them on once with `git config core.hooksPath .githooks`.
+  `pre-commit` takes a second or two: gofmt on the staged Go files, the staged shell scripts
+  parse, and `go build ./...` when Go files are staged. `pre-push` runs what the pushed commits
+  can affect: gofmt, `go vet`, `go build`, golangci-lint (CI's pinned version), the structural
+  lint gates and baseline ratchet, and `go test ./...` (about 55s with empty caches, 20s warm;
+  a push with no Go changes is instant). CI adds `-race` and coverage. Run it by hand
+  with `.githooks/pre-push </dev/null`; Sandbox Studio runs the same two hooks as its checks
+  (`.sandbox/sandbox.yaml`).
 - See [CLAUDE.md](CLAUDE.md) for full developer guidance, harness patterns, and semantic targeting strategy.
 
 **Reliability & benchmarks:**

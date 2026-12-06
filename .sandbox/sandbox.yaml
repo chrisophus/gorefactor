@@ -19,9 +19,8 @@ agent:
     - "./bin/gorefactor*"
 
 checks:
-  - { name: Build and vet, run: .sandbox/check.sh, args: [build], timeout: 10m }
-  - { name: Lint, run: .sandbox/check.sh, args: [lint], timeout: 15m }
-  - { name: Tests, run: .sandbox/check.sh, args: [test], timeout: 20m }
+  hooks: .githooks                 # pre-commit and pre-push, as a person runs them (docs/manifest.md, "Git hooks as checks")
+  timeout: { pre-commit: 2m, pre-push: 15m }   # pre-push: ~55s in a new slot (empty caches), ~20s warm
 host:
   commands: [go, gofmt, git]
   per_slot: { memory_mb: 2000, disk_mb: 2000 }

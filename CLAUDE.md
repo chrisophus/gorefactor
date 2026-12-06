@@ -56,8 +56,12 @@ make build-fast       # compile-only ./cmd/gorefactor (~seconds) — use while i
 make build            # quality checks + build ./cmd/gorefactor (~minutes)
 go build -o gorefactor-agent ./cmd/gorefactor-agent
 go test ./...         # full suite (~100s); scope to a package while iterating
-make gate             # doctor gate + baseline ratchet — run before committing
+make gate             # doctor gate + baseline ratchet — the whole gate, by hand
+.githooks/pre-push </dev/null   # CI's checks for your commits, minus -race (git runs it on push)
 ```
+
+The git hooks (`git config core.hooksPath .githooks`) run on commit (gofmt, build) and on push
+(vet, golangci-lint, structural lint + ratchet, tests).
 
 The lint baseline (`.gorefactor-lint-baseline.json`) is a one-way ratchet: new or worsened
 structural findings fail `make gate` and CI. Deliberate growth requires the visible opt-in

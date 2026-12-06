@@ -1,28 +1,50 @@
-#!/bin/bash
-# Pre-commit hook — the doctor gate: formats, then runs lint + build + test via
-# `gorefactor doctor`. This is the safety net: even if an editor/agent used a
-# native Edit instead of a gorefactor command, broken Go is caught here before
-# it can be committed. Bypass a single commit with `git commit --no-verify`.
+#!/usr/bin/env bash
+# Before a commit, in a second or two: the doctor gate's safety net, kept fast. Even if an editor or
+# agent used a native edit instead of a gorefactor command, broken Go is caught here before it can
+# be committed:
+#   - the staged Go files are gofmt-formatted and the staged shell scripts parse (the staged copy of
+#     each file, so an unstaged fix cannot hide a problem in what is committed);
+#   - when Go files are staged, the module builds (go build ./..., about a second with a warm cache;
+#     this one reads the working tree, which is the staged tree unless you staged part of a change).
+# The rest of the old commit gate (lint, structural lint ratchet, tests) runs before a push, in
+# .githooks/pre-push; `make gate` still runs the whole doctor gate by hand.
+# Turn the hooks on with: git config core.hooksPath .githooks
+# Bypass a single commit with: git commit --no-verify
+# Sandbox Studio runs this hook as a check (.sandbox/sandbox.yaml, checks: hooks).
+set -euo pipefail
+export PATH="$PATH:/usr/local/go/bin"
+# In a studio slot, keep Go's caches in the slot (warm across turns, removed with it), not in the user's home.
+if [ -n "${SANDBOX_SLOT_DIR:-}" ]; then
+  export GOCACHE="$SANDBOX_SLOT_DIR/gocache" GOMODCACHE="$SANDBOX_SLOT_DIR/gomod" GOFLAGS=-mod=mod
+fi
+cd "$(git rev-parse --show-toplevel)"
 
-set -e
+bad=0 go=0
+while IFS= read -r -d '' f; do
+  case "$f" in
+    *.go | go.mod | go.sum) go=1 ;;
+  esac
+  case "$f" in
+    *.go)
+      if [ -n "$(git show ":$f" | gofmt -l)" ]; then
+        echo "gofmt would change $f (run: gofmt -w $f, then stage it)" >&2
+        bad=1
+      fi
+      ;;
+    *.sh | .githooks/*)
+      if ! git show ":$f" | bash -n 2>/dev/null; then
+        echo "$f does not parse:" >&2
+        git show ":$f" | bash -n 2>&1 | sed 's/^/  /' >&2 || true
+        bad=1
+      fi
+      ;;
+  esac
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
 
-echo "Running pre-commit checks..."
-
-if ! command -v make &> /dev/null; then
-    echo "⚠ Make not found. Skipping pre-commit checks."
-    exit 0
+if [ "$go" = 1 ] && ! go build ./...; then
+  echo "go build ./... failed" >&2
+  bad=1
 fi
 
-# Format first (doctor does not format).
-echo "Checking code formatting..."
-make fmt 2>/dev/null || echo "⚠ Format check failed (continuing)"
-
-# Doctor gate: builds gorefactor, then lint + build + test. Blocks on failure.
-echo "Running gorefactor doctor (lint + build + test)..."
-make gate || {
-    echo "✗ doctor gate failed. Run 'make gate' to see issues, or 'git commit --no-verify' to bypass."
-    exit 1
-}
-
-echo "✓ Pre-commit checks passed"
-exit 0
+[ "$bad" = 0 ] || echo "commit stopped; git commit --no-verify skips this hook" >&2
+exit "$bad"

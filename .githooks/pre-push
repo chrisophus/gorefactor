@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Before a push: CI's checks that the pushed commits can affect, minus the slow and network ones.
+# A push that changes no Go code (or lint configuration) takes a second. One that does runs, in
+# order: gofmt, go vet, go build, golangci-lint (the version CI pins, new issues since origin/main),
+# gorefactor's structural lint (errors, the baseline ratchet, and the baseline-may-only-shrink
+# check), then go test ./... without -race. Measured on a 16-core machine with other work on it:
+# about 55s with empty caches (a new studio slot: vet ~8s, golangci-lint ~19s, tests ~25s) and
+# about 20s warm, almost all of it the tests: several of them never hit Go's test cache, and
+# cmd/gorefactor alone takes ~15s.
+# CI still runs what this hook leaves out: the race detector (go test -race is ~50-70s here, most
+# of it in cmd/gorefactor), coverage, and the release build.
+# Sandbox Studio runs this hook as a check (.sandbox/sandbox.yaml, checks: hooks).
+#
+# git passes the remote's name and URL as arguments and, on stdin, one line per ref it pushes:
+#   <local ref> <local sha> <remote ref> <remote sha>
+# Run with no stdin (by hand, or by an agent: .githooks/pre-push </dev/null), it checks the
+# commits on HEAD that origin/main does not have.
+set -uo pipefail
+export PATH="$PATH:/usr/local/go/bin"
+# In a studio slot, keep Go's caches in the slot (warm across turns, removed with it), not in the user's home.
+if [ -n "${SANDBOX_SLOT_DIR:-}" ]; then
+  export GOCACHE="$SANDBOX_SLOT_DIR/gocache" GOMODCACHE="$SANDBOX_SLOT_DIR/gomod" GOFLAGS=-mod=mod
+  export GOLANGCI_LINT_CACHE="$SANDBOX_SLOT_DIR/golangci-lint"
+fi
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+files=""
+everything=0
+ratchet_base="" # the oldest base of the pushed ranges, for the baseline shrink check
+growth_ok=0     # a pushed head commit says [baseline-growth], as CI reads it
+
+# add_range <head> <remote sha or empty>: the files changed by the commits <head> adds.
+add_range() {
+  local head=$1 base=$2
+  if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+    base="$(git merge-base "$head" origin/main 2>/dev/null)" || base=""
+  fi
+  if [ -z "$base" ]; then
+    everything=1
+    return
+  fi
+  files+="$(git diff --name-only "$base" "$head")"$'\n'
+  [ -n "$ratchet_base" ] || ratchet_base="$(git merge-base "$head" origin/main 2>/dev/null)" || ratchet_base=""
+  git log -1 --format=%B "$head" | grep -qF '[baseline-growth]' && growth_ok=1
+  [ "$(git rev-parse "$head")" = "$(git rev-parse HEAD)" ] || other_head=1
+}
+
+other_head=0
+lines=0
+if [ ! -t 0 ]; then
+  while read -r _ local_sha _ remote_sha; do
+    lines=$((lines + 1))
+    [[ $local_sha =~ ^0+$ ]] && continue # a branch being deleted
+    [[ $remote_sha =~ ^0+$ ]] && remote_sha=""
+    add_range "$local_sha" "$remote_sha"
+  done
+fi
+[ "$lines" -gt 0 ] || add_range HEAD ""
+
+# The checks run on the working tree, so say when it is not what is being pushed.
+if [ "$other_head" = 1 ]; then
+  echo "pre-push: pushing a commit other than HEAD; checking the working tree at HEAD" >&2
+fi
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: the working tree has uncommitted changes, and they are checked too" >&2
+fi
+
+go=0 scripts=()
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case "$f" in
+    *.go | go.mod | go.sum | */testdata/* | .golangci.yml | .gorefactor.yaml | .gorefactor-lint-baseline.json) go=1 ;;
+  esac
+  case "$f" in
+    *.sh | .githooks/*) [ -f "$f" ] && scripts+=("$f") ;;
+  esac
+done <<<"$files"
+if [ "$everything" = 1 ]; then
+  echo "pre-push: no merge base with origin/main; running every check" >&2
+  go=1
+  mapfile -t scripts < <(git ls-files '*.sh' '.githooks/*')
+fi
+
+# Everything git needs from this repository is known now. Under the studio the hook runs with
+# GIT_DIR and GIT_WORK_TREE set to its clone, and every child inherits them: tests that run git in
+# a temporary directory would write config and commits into that clone. From here on, git finds
+# the repository from the working directory, as it does for a person.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+
+failed=()
+step() {
+  local name=$1 start=$SECONDS
+  shift
+  echo "pre-push: $name" >&2
+  if "$@"; then
+    echo "pre-push: $name ok ($((SECONDS - start))s)" >&2
+  else
+    echo "pre-push: $name FAILED ($((SECONDS - start))s)" >&2
+    failed+=("$name")
+  fi
+}
+
+gofmt_all() {
+  local bad
+  bad="$(gofmt -l .)"
+  [ -z "$bad" ] || { echo "gofmt would change:" >&2; echo "$bad" >&2; return 1; }
+}
+
+# The golangci-lint release CI pins (the golangci-lint-action's `version:`), read from ci.yml so the
+# two cannot drift. go run fetches it once; later runs use the module cache. .golangci.yml reports
+# only issues new since origin/main (issues.new-from-merge-base), as in CI.
+golangci() {
+  local v
+  v="$(awk '/uses: golangci\/golangci-lint-action/ {f=1} f && /version:/ {print $2; exit}' .github/workflows/ci.yml)"
+  [ -n "$v" ] || { echo "no golangci-lint version in .github/workflows/ci.yml" >&2; return 1; }
+  go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$v" run --timeout=5m ./...
+}
+
+# CI's three gorefactor lint steps: no error-severity findings, no new or worsened warning+
+# findings against the committed baseline, and the baseline itself may only shrink against the
+# base the pushed commits branch from (skipped by [baseline-growth] in a pushed head commit, as CI
+# does, or BASELINE_GROWTH_OK=1, as make gate does).
+structural_lint() {
+  local bin bad=0
+  bin="$(mktemp -d)/gorefactor"
+  go build -o "$bin" ./cmd/gorefactor || return 1
+  "$bin" lint . --fail-on error || bad=1
+  "$bin" lint . --baseline --fail-on warning --fail-only || bad=1
+  if [ "$growth_ok" = 1 ] || [ -n "${BASELINE_GROWTH_OK:-}" ]; then
+    echo "pre-push: baseline shrink check skipped ([baseline-growth])" >&2
+  elif [ -n "$ratchet_base" ]; then
+    "$bin" lint . --baseline-ratchet "$ratchet_base" || bad=1
+  fi
+  rm -rf "$(dirname "$bin")"
+  return "$bad"
+}
+
+parse_scripts() {
+  local f bad=0
+  for f in "${scripts[@]}"; do
+    bash -n "$f" || bad=1
+  done
+  return "$bad"
+}
+
+[ "${#scripts[@]}" = 0 ] || step "shell scripts parse" parse_scripts
+if [ "$go" = 1 ]; then
+  step gofmt gofmt_all
+  step "go vet" go vet ./...
+  step "go build" go build ./...
+  step golangci-lint golangci
+  step "gorefactor lint" structural_lint
+  step "go test" go test ./...
+fi
+
+if [ "$go" = 0 ] && [ "${#scripts[@]}" = 0 ]; then
+  echo "pre-push: nothing to check for these changes" >&2
+fi
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo "pre-push: push stopped, failed: ${failed[*]} (git push --no-verify skips this hook)" >&2
+  exit 1
+fi

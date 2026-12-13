@@ -3,6 +3,7 @@ package changectx
 import (
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -116,12 +117,7 @@ func TestFieldsOnlyRemovedFieldKeepsTypeTarget(t *testing.T) {
 }
 
 func contains(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, s)
 }
 
 // fieldsEnvelope commits fieldsBase, applies edit to box.go and builds.

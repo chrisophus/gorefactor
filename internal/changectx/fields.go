@@ -32,18 +32,10 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 		return nil
 	}
 	line := func(p token.Pos) int { return d.unit.fset.Position(p).Line }
-	var out []*decl
-	for _, r := range ranges {
-		if r.end < d.start || r.start > d.end {
-			continue
-		}
-		// Every changed line of the declaration must sit on a field.
-		for l := max(r.start, d.start); l <= min(r.end, d.end); l++ {
-			if !onNamedField(st, line, l) {
-				return nil
-			}
-		}
+	if !changesOnNamedFields(d, st, line, ranges) {
+		return nil
 	}
+	var out []*decl
 	for _, f := range st.Fields.List {
 		if !fieldChanged(f, line, ranges) {
 			continue
@@ -52,19 +44,44 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 			return nil
 		}
 		for _, name := range f.Names {
-			obj := d.unit.pkg.TypesInfo.Defs[name]
-			if obj == nil {
+			fd := fieldDecl(d, name)
+			if fd == nil {
 				return nil
 			}
-			fd := *d
-			fd.symbol = d.symbol + "." + name.Name
-			fd.scope = d.scope + "." + name.Name
-			fd.exported = d.exported && name.IsExported()
-			fd.obj = obj
-			out = append(out, &fd)
+			out = append(out, fd)
 		}
 	}
 	return out
+}
+
+// fieldDecl derives the declaration of one named field from its struct's.
+func fieldDecl(d *decl, name *ast.Ident) *decl {
+	obj := d.unit.pkg.TypesInfo.Defs[name]
+	if obj == nil {
+		return nil
+	}
+	fd := *d
+	fd.symbol = d.symbol + "." + name.Name
+	fd.scope = d.scope + "." + name.Name
+	fd.exported = d.exported && name.IsExported()
+	fd.obj = obj
+	return &fd
+}
+
+// changesOnNamedFields reports whether every changed line of the declaration
+// sits on a named field.
+func changesOnNamedFields(d *decl, st *ast.StructType, line func(token.Pos) int, ranges []lineRange) bool {
+	for _, r := range ranges {
+		if r.end < d.start || r.start > d.end {
+			continue
+		}
+		for l := max(r.start, d.start); l <= min(r.end, d.end); l++ {
+			if !onNamedField(st, line, l) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // structOf finds the struct type a type declaration declares.
@@ -143,7 +160,7 @@ func deletionRanges(repo, base, path string) ([]lineRange, error) {
 		return nil, err
 	}
 	var spans []lineRange
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(l, "@@") {
 			continue
 		}

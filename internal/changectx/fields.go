@@ -100,30 +100,29 @@ func (b *builder) baseFieldShapes(d *decl) map[string]fieldShape {
 	if err != nil {
 		return nil
 	}
-	var out map[string]fieldShape
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok || ts.Name.Name != d.symbol {
-				continue
-			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok {
-				return nil
-			}
-			out = map[string]fieldShape{}
-			for _, f := range st.Fields.List {
-				for _, n := range f.Names {
-					out[n.Name] = shapeOf(f)
-				}
-			}
+	st := findStruct(file, d.symbol)
+	if st == nil {
+		return nil
+	}
+	out := map[string]fieldShape{}
+	for _, f := range st.Fields.List {
+		for _, n := range f.Names {
+			out[n.Name] = shapeOf(f)
 		}
 	}
 	return out
+}
+
+// findStruct returns the struct type declared under name in file, or nil.
+func findStruct(file *ast.File, name string) *ast.StructType {
+	var found *ast.StructType
+	ast.Inspect(file, func(n ast.Node) bool {
+		if ts, ok := n.(*ast.TypeSpec); ok && ts.Name.Name == name {
+			found, _ = ts.Type.(*ast.StructType)
+		}
+		return found == nil
+	})
+	return found
 }
 
 // fieldDecl derives the declaration of one named field from its struct's.

@@ -327,6 +327,12 @@ func (b *builder) enclosingAt(rel string, line int) *decl {
 func (b *builder) changedByPos() map[token.Pos]*decl {
 	out := map[token.Pos]*decl{}
 	for _, d := range b.decls {
+		if fields := b.fieldTargets(d); fields != nil {
+			for _, f := range fields {
+				out[f.obj.Pos()] = f
+			}
+			continue
+		}
 		if d.obj != nil {
 			out[d.obj.Pos()] = d
 		}

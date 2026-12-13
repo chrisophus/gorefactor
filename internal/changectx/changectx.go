@@ -59,6 +59,7 @@ type builder struct {
 	notes            []string
 	decls            []*decl
 	ranges           map[string][]lineRange
+	deletions        map[string][]lineRange
 	lines            map[string][]string
 	declCache        map[string][]*decl
 }

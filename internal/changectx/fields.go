@@ -1,0 +1,181 @@
+package changectx
+
+import (
+	"go/ast"
+	"go/token"
+	"strconv"
+	"strings"
+)
+
+// fieldTargets returns the fields a struct change is limited to, as one
+// declaration per field, or nil when the change is anything else.
+//
+// A reference to a type is evidence the change reaches that code only when the
+// change alters what the reference means. Adding or editing a named field does
+// not: on a real pull request that added one field to a struct most of the code
+// base mentions, three quarters of the caller and test expansions were bodies
+// that merely named the struct and never touched the field. For such a change
+// the uses walk follows the fields. Every other change to a type keeps the type
+// as the target: a changed `type` line, an embedded field (it changes the
+// method set), a removed line, a type that is not a struct.
+func (b *builder) fieldTargets(d *decl) []*decl {
+	if d.kind != "type" || d.obj == nil || d.unit == nil || d.unit.pkg == nil ||
+		d.unit.pkg.TypesInfo == nil {
+		return nil
+	}
+	st := structOf(d)
+	if st == nil || len(st.Fields.List) == 0 {
+		return nil
+	}
+	ranges := b.ranges[d.rel]
+	if b.deletesWithin(d) {
+		return nil
+	}
+	line := func(p token.Pos) int { return d.unit.fset.Position(p).Line }
+	var out []*decl
+	for _, r := range ranges {
+		if r.end < d.start || r.start > d.end {
+			continue
+		}
+		// Every changed line of the declaration must sit on a field.
+		for l := max(r.start, d.start); l <= min(r.end, d.end); l++ {
+			if !onNamedField(st, line, l) {
+				return nil
+			}
+		}
+	}
+	for _, f := range st.Fields.List {
+		if !fieldChanged(f, line, ranges) {
+			continue
+		}
+		if len(f.Names) == 0 {
+			return nil
+		}
+		for _, name := range f.Names {
+			obj := d.unit.pkg.TypesInfo.Defs[name]
+			if obj == nil {
+				return nil
+			}
+			fd := *d
+			fd.symbol = d.symbol + "." + name.Name
+			fd.scope = d.scope + "." + name.Name
+			fd.exported = d.exported && name.IsExported()
+			fd.obj = obj
+			out = append(out, &fd)
+		}
+	}
+	return out
+}
+
+// structOf finds the struct type a type declaration declares.
+func structOf(d *decl) *ast.StructType {
+	var found *ast.StructType
+	ast.Inspect(d.unit.syntax, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != d.symbol {
+			return found == nil
+		}
+		if st, ok := ts.Type.(*ast.StructType); ok && ts.Name.Pos() == d.obj.Pos() {
+			found = st
+		}
+		return false
+	})
+	return found
+}
+
+// onNamedField reports whether a line sits inside a field of the struct,
+// its doc comment and tag included, and that field is named. An embedded
+// field is not a named one.
+func onNamedField(st *ast.StructType, line func(token.Pos) int, l int) bool {
+	for _, f := range st.Fields.List {
+		start := line(f.Pos())
+		if f.Doc != nil {
+			start = line(f.Doc.Pos())
+		}
+		if l >= start && l <= line(f.End()) {
+			return len(f.Names) > 0
+		}
+	}
+	return false
+}
+
+func fieldChanged(f *ast.Field, line func(token.Pos) int, ranges []lineRange) bool {
+	start, end := line(f.Pos()), line(f.End())
+	for _, r := range ranges {
+		if r.start <= end && start <= r.end {
+			return true
+		}
+	}
+	return false
+}
+
+// deletesWithin reports whether the diff removes more lines than it adds in a
+// hunk that touches the declaration. A deletion has no working-tree span, so
+// the ranges cannot say whether a field was dropped.
+func (b *builder) deletesWithin(d *decl) bool {
+	spans, ok := b.deletions[d.rel]
+	if !ok {
+		var err error
+		spans, err = deletionRanges(b.repo, b.base, d.rel)
+		if err != nil {
+			// Unknown: take the conservative path.
+			return true
+		}
+		if b.deletions == nil {
+			b.deletions = map[string][]lineRange{}
+		}
+		b.deletions[d.rel] = spans
+	}
+	for _, r := range spans {
+		if r.start <= d.end && d.start <= r.end {
+			return true
+		}
+	}
+	return false
+}
+
+// deletionRanges returns the working-tree spans of hunks that remove more
+// lines than they add. A pure deletion is reported as the line it follows and
+// the one after it, so a deletion at either edge of a declaration counts.
+func deletionRanges(repo, base, path string) ([]lineRange, error) {
+	out, err := gitOutput(repo, "diff", "-U0", "--no-color", base, "--", path)
+	if err != nil {
+		return nil, err
+	}
+	var spans []lineRange
+	for _, l := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(l, "@@") {
+			continue
+		}
+		removed, added := hunkCounts(l)
+		if removed <= added {
+			continue
+		}
+		head, ok := parseHunkHeader(l)
+		if !ok {
+			continue
+		}
+		spans = append(spans, lineRange{start: head.start, end: head.end + 1})
+	}
+	return spans, nil
+}
+
+// hunkCounts reads how many lines a hunk header removes and adds.
+func hunkCounts(header string) (removed, added int) {
+	fields := strings.Fields(header)
+	if len(fields) < 3 {
+		return 0, 0
+	}
+	count := func(s string) int {
+		_, c, has := strings.Cut(s[1:], ",")
+		if !has {
+			return 1
+		}
+		n, err := strconv.Atoi(c)
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	return count(fields[1]), count(fields[2])
+}

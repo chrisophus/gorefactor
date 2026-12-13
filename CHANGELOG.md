@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Context envelope follows the fields of a fields-only struct change.** When a change only adds
+  or edits named fields of a struct, caller and test expansions come from uses of those fields
+  (named `pkg.Type.Field` in `details.calls`/`covers`), not every function that mentions the
+  type. See `docs/context-envelope.md`.
+
 ### Added
 - **`move-package` command.** Moves top-level declarations (types with their methods, functions,
   vars, consts) to another package and rewrites every reference in the module with type

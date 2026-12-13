@@ -155,6 +155,17 @@ func TestFieldsOnlyRemovedFieldKeepsTypeTarget(t *testing.T) {
 	}
 }
 
+// A field that only moved is still changed: position matters to unkeyed
+// literals and conversions.
+func TestFieldsOnlyReorderedFieldsStillFollowFields(t *testing.T) {
+	env := fieldsEnvelope(t, func(s string) string {
+		return strings.Replace(s, "\tName string\n\tSize int\n", "\tSize int\n\tName string\n", 1)
+	})
+	if got := roleSymbols(env, RoleCaller); len(got) == 0 {
+		t.Errorf("callers = none, want the users of the moved fields")
+	}
+}
+
 func contains(xs []string, s string) bool {
 	return slices.Contains(xs, s)
 }

@@ -38,6 +38,7 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 		return nil
 	}
 	base := b.baseFieldShapes(d)
+	moved := movedFields(st, base)
 	// Non-nil even when empty: a struct whose lines only moved has no target,
 	// which is different from a change that is not about fields.
 	out := []*decl{}
@@ -48,7 +49,7 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 		if len(f.Names) == 0 {
 			return nil
 		}
-		if unchangedAtBase(f, base) {
+		if unchangedAtBase(f, base, moved) {
 			continue
 		}
 		for _, name := range f.Names {
@@ -76,22 +77,64 @@ func shapeOf(f *ast.Field) fieldShape {
 
 // unchangedAtBase reports whether every name of the field exists at base with
 // the same type and tag, so the changed line only moved or was re-aligned.
-func unchangedAtBase(f *ast.Field, base map[string]fieldShape) bool {
+func unchangedAtBase(f *ast.Field, base *baseFields, moved map[string]bool) bool {
 	if base == nil {
 		return false
 	}
 	want := shapeOf(f)
 	for _, name := range f.Names {
-		if got, ok := base[name.Name]; !ok || got != want {
+		if got, ok := base.shapes[name.Name]; !ok || got != want || moved[name.Name] {
 			return false
 		}
 	}
 	return true
 }
 
+// baseFields is the named fields of a struct at the base revision: their
+// shapes and the order they were declared in.
+type baseFields struct {
+	shapes map[string]fieldShape
+	order  []string
+}
+
+// movedFields names the fields present at base and now whose position among
+// the fields common to both differs. Position matters to unkeyed composite
+// literals and conversions, so a moved field is a changed one. Fields only
+// added or removed do not count as moves.
+func movedFields(st *ast.StructType, base *baseFields) map[string]bool {
+	if base == nil {
+		return nil
+	}
+	var now []string
+	for _, f := range st.Fields.List {
+		for _, n := range f.Names {
+			if _, ok := base.shapes[n.Name]; ok {
+				now = append(now, n.Name)
+			}
+		}
+	}
+	inNow := map[string]bool{}
+	for _, n := range now {
+		inNow[n] = true
+	}
+	var before []string
+	for _, n := range base.order {
+		if inNow[n] {
+			before = append(before, n)
+		}
+	}
+	moved := map[string]bool{}
+	for i, n := range now {
+		if i >= len(before) || before[i] != n {
+			moved[n] = true
+		}
+	}
+	return moved
+}
+
 // baseFieldShapes reads the named fields of the struct as it was at the base
 // revision, or nil when that cannot be known (a new file, a parse failure).
-func (b *builder) baseFieldShapes(d *decl) map[string]fieldShape {
+func (b *builder) baseFieldShapes(d *decl) *baseFields {
 	src, err := gitOutput(b.repo, "show", b.base+":"+d.rel)
 	if err != nil {
 		return nil
@@ -104,25 +147,31 @@ func (b *builder) baseFieldShapes(d *decl) map[string]fieldShape {
 	if st == nil {
 		return nil
 	}
-	out := map[string]fieldShape{}
+	out := &baseFields{shapes: map[string]fieldShape{}}
 	for _, f := range st.Fields.List {
 		for _, n := range f.Names {
-			out[n.Name] = shapeOf(f)
+			out.shapes[n.Name] = shapeOf(f)
+			out.order = append(out.order, n.Name)
 		}
 	}
 	return out
 }
 
-// findStruct returns the struct type declared under name in file, or nil.
+// findStruct returns the top-level struct type declared under name in file, or nil.
 func findStruct(file *ast.File, name string) *ast.StructType {
-	var found *ast.StructType
-	ast.Inspect(file, func(n ast.Node) bool {
-		if ts, ok := n.(*ast.TypeSpec); ok && ts.Name.Name == name {
-			found, _ = ts.Type.(*ast.StructType)
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
 		}
-		return found == nil
-	})
-	return found
+		for _, spec := range gd.Specs {
+			if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == name {
+				st, _ := ts.Type.(*ast.StructType)
+				return st
+			}
+		}
+	}
+	return nil
 }
 
 // fieldDecl derives the declaration of one named field from its struct's.

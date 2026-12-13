@@ -86,6 +86,45 @@ func TestFieldsOnlyEditedFieldFollowsTheField(t *testing.T) {
 	}
 }
 
+// A neighbour gofmt re-aligned is not a changed field: only the added field's
+// own mentions count, and it has none.
+func TestFieldsOnlyRealignedNeighbourExpandsNothing(t *testing.T) {
+	env := fieldsEnvelope(t, func(s string) string {
+		return strings.Replace(s, "\tName string\n\tSize int\n",
+			"\tName  string\n\tSize  int\n\tColor string\n", 1)
+	})
+	if got := roleSymbols(env, RoleCaller); len(got) != 0 {
+		t.Errorf("callers = %v, want none for a re-aligned neighbour", got)
+	}
+	if got := roleSymbols(env, RoleTest); len(got) != 0 {
+		t.Errorf("tests = %v, want none for a re-aligned neighbour", got)
+	}
+}
+
+// A neighbour whose type really changed still follows the field, even when the
+// line is re-aligned at the same time.
+func TestFieldsOnlyRealignedNeighbourWithNewTypeFollowsField(t *testing.T) {
+	env := fieldsEnvelope(t, func(s string) string {
+		return strings.Replace(s, "\tName string\n\tSize int\n",
+			"\tName  string\n\tSize  int64\n\tColor string\n", 1)
+	})
+	callers := roleSymbols(env, RoleCaller)
+	if strings.Join(callers, ",") != "Make,Resize" {
+		t.Errorf("callers = %v, want [Make Resize]", callers)
+	}
+}
+
+func TestFieldsOnlyRealignedNeighbourWithNewTagFollowsField(t *testing.T) {
+	env := fieldsEnvelope(t, func(s string) string {
+		return strings.Replace(s, "\tName string\n\tSize int\n",
+			"\tName  string\n\tSize  int `json:\"size\"`\n\tColor string\n", 1)
+	})
+	callers := roleSymbols(env, RoleCaller)
+	if strings.Join(callers, ",") != "Make,Resize" {
+		t.Errorf("callers = %v, want [Make Resize]", callers)
+	}
+}
+
 func TestFieldsOnlyEmbeddedFieldKeepsTypeTarget(t *testing.T) {
 	env := fieldsEnvelope(t, func(s string) string {
 		return strings.Replace(s, "\tSize int\n", "\tSize int\n\tstringer\n", 1) +

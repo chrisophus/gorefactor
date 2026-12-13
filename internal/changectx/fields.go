@@ -2,7 +2,9 @@ package changectx
 
 import (
 	"go/ast"
+	"go/parser"
 	"go/token"
+	"go/types"
 	"strconv"
 	"strings"
 )
@@ -35,7 +37,10 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 	if !changesOnNamedFields(d, st, line, ranges) {
 		return nil
 	}
-	var out []*decl
+	base := b.baseFieldShapes(d)
+	// Non-nil even when empty: a struct whose lines only moved has no target,
+	// which is different from a change that is not about fields.
+	out := []*decl{}
 	for _, f := range st.Fields.List {
 		if !fieldChanged(f, line, ranges) {
 			continue
@@ -43,12 +48,79 @@ func (b *builder) fieldTargets(d *decl) []*decl {
 		if len(f.Names) == 0 {
 			return nil
 		}
+		if unchangedAtBase(f, base) {
+			continue
+		}
 		for _, name := range f.Names {
 			fd := fieldDecl(d, name)
 			if fd == nil {
 				return nil
 			}
 			out = append(out, fd)
+		}
+	}
+	return out
+}
+
+// fieldShape is what a field means: its type and tag, with the white space
+// between them normalised away.
+type fieldShape struct{ typ, tag string }
+
+func shapeOf(f *ast.Field) fieldShape {
+	s := fieldShape{typ: types.ExprString(f.Type)}
+	if f.Tag != nil {
+		s.tag = f.Tag.Value
+	}
+	return s
+}
+
+// unchangedAtBase reports whether every name of the field exists at base with
+// the same type and tag, so the changed line only moved or was re-aligned.
+func unchangedAtBase(f *ast.Field, base map[string]fieldShape) bool {
+	if base == nil {
+		return false
+	}
+	want := shapeOf(f)
+	for _, name := range f.Names {
+		if got, ok := base[name.Name]; !ok || got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// baseFieldShapes reads the named fields of the struct as it was at the base
+// revision, or nil when that cannot be known (a new file, a parse failure).
+func (b *builder) baseFieldShapes(d *decl) map[string]fieldShape {
+	src, err := gitOutput(b.repo, "show", b.base+":"+d.rel)
+	if err != nil {
+		return nil
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), d.rel, src, 0)
+	if err != nil {
+		return nil
+	}
+	var out map[string]fieldShape
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || ts.Name.Name != d.symbol {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				return nil
+			}
+			out = map[string]fieldShape{}
+			for _, f := range st.Fields.List {
+				for _, n := range f.Names {
+					out[n.Name] = shapeOf(f)
+				}
+			}
 		}
 	}
 	return out

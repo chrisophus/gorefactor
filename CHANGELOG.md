@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or edits named fields of a struct, caller and test expansions come from uses of those fields
   (named `pkg.Type.Field` in `details.calls`/`covers`), not every function that mentions the
   type. See `docs/context-envelope.md`.
+- **A field gofmt only re-aligned is not a changed field.** In the fields-only case, a field whose
+  name, type and tag equal those at the base revision no longer brings caller or test expansions.
 
 ### Added
 - **`move-package` command.** Moves top-level declarations (types with their methods, functions,

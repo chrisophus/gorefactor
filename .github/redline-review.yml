@@ -1,6 +1,6 @@
-# The gate profile redline-pr-watch posts this repository's reviews with. The markers
-# are what the Sandbox Studio ticket loop reads to know a pull request's head was reviewed
-# (.sandbox/redline-fresh.sh). Every field: redline-review.yml.example.
+# The gate profile redline-pr-watch posted this repository's reviews with, until Sandbox Studio
+# began to run the review itself (ticket_ready.review in .sandbox/sandbox.yaml). Nothing reads the
+# markers now. Every field: redline-review.yml.example in the redline repository.
 review_marker: redline-review:v1
 finding_marker: redline-finding:v1
 blocking: [error, warning]

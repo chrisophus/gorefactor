@@ -25,7 +25,8 @@ host:
   commands: [go, gofmt, git]
   per_slot: { memory_mb: 2000, disk_mb: 2000 }
 
-ticket_ready:                      # ready only once Redline has reviewed the head commit
-  fresh: [.sandbox/redline-fresh.sh, "{pr}"]
-  inflight: [.sandbox/redline-inflight.sh, "{pr}"]
-  request: /redline review          # redline-pr-watch reviews again on this comment
+ticket_ready:                      # ready once Redline has reviewed the head commit and its threads are answered
+  # The studio runs the review itself: these are the arguments of its `redline review --run --pr <n>`.
+  # It runs on the ticket's worker through the studio's relay, with the Redline at the host's
+  # changes.redline_bin, and posts with `redline post`.
+  review: [--model, claude-sonnet-5-5, --effort, high, --max-cost, "3", --call-turns, "35", --defer-context, --allow-missing-coverage, --no-lint]
